@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -326,6 +327,12 @@ func (c *Conn) send(_ context.Context, m *anyMessage, wait bool) (cc *call, err 
 			return nil, ErrClosed
 		}
 		id = m.request.ID
+		// Overwriting a pending call would orphan it: its response would
+		// be delivered to cc, and Close would never release its waiter.
+		if _, ok := c.pending[id]; ok {
+			c.mu.Unlock()
+			return nil, fmt.Errorf("jsonrpc2: request ID %s is already in use by a pending call", id)
+		}
 		c.pending[id] = cc
 		c.mu.Unlock()
 	}

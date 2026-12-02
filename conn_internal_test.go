@@ -44,6 +44,26 @@ func TestConnFailedWriteCleanup(t *testing.T) {
 	}
 }
 
+func TestConnDuplicatePendingID(t *testing.T) {
+	stream := &writeErrorStream{closed: make(chan struct{})}
+	c := NewConn(context.Background(), stream, nil)
+
+	id := PickID(ID{Num: 42})
+	first, err := c.DispatchCall(context.Background(), "first", nil, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DispatchCall(context.Background(), "second", nil, id); err == nil {
+		t.Fatal("got nil error for a call reusing a pending ID")
+	}
+
+	// The first call must still be tracked, so Close releases its waiter.
+	c.Close()
+	if err := first.Wait(context.Background(), nil); !errors.Is(err, ErrClosed) {
+		t.Fatalf("got error %v from first call, want %v", err, ErrClosed)
+	}
+}
+
 type writeErrorStream struct {
 	writeErr error
 	closed   chan struct{}
