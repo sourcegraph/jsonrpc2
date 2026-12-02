@@ -288,7 +288,7 @@ func (c *Conn) send(_ context.Context, m *anyMessage, wait bool) (cc *call, err 
 
 	// Assign a default id if not set
 	if m.request != nil && wait {
-		cc = &call{request: m.request, seq: c.seq, done: make(chan error, 1)}
+		cc = &call{conn: c, request: m.request, seq: c.seq, done: make(chan error, 1)}
 
 		isIDUnset := len(m.request.ID.Str) == 0 && m.request.ID.Num == 0
 		if isIDUnset {
@@ -333,6 +333,7 @@ func (c *Conn) send(_ context.Context, m *anyMessage, wait bool) (cc *call, err 
 			c.mu.Unlock()
 			return nil, fmt.Errorf("jsonrpc2: request ID %s is already in use by a pending call", id)
 		}
+		cc.id = id
 		c.pending[id] = cc
 		c.mu.Unlock()
 	}
@@ -359,9 +360,14 @@ type Waiter struct {
 // is successful, its result is stored in result (a pointer to a
 // value that can be JSON-unmarshaled into); otherwise, a non-nil
 // error is returned.
+//
+// If ctx is done before the response arrives, the call is abandoned and its
+// ID may be used again. A response that arrives later is ignored, unless a
+// new call has picked the same ID, in which case it is delivered to that call.
 func (w Waiter) Wait(ctx context.Context, result interface{}) error {
 	select {
 	case <-ctx.Done():
+		w.call.abandon()
 		return ctx.Err()
 
 	case err, ok := <-w.call.done:
@@ -380,10 +386,26 @@ func (w Waiter) Wait(ctx context.Context, result interface{}) error {
 
 // call represents a JSON-RPC call over its entire lifecycle.
 type call struct {
+	conn     *Conn
+	id       ID // the key of the call in conn.pending
 	request  *Request
 	response *Response
 	seq      uint64 // the seq of the request
 	done     chan error
+}
+
+// abandon removes the call from its connection's pending calls, so a call
+// whose response never arrives does not stay there forever.
+func (cc *call) abandon() {
+	c := cc.conn
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Only the goroutine that removes the call from pending may close done.
+	// If the response or Close got there first, they own it.
+	if c.pending[cc.id] == cc {
+		delete(c.pending, cc.id)
+		close(cc.done)
+	}
 }
 
 // anyMessage represents either a JSON Request or Response.

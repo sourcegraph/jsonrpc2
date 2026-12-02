@@ -64,6 +64,33 @@ func TestConnDuplicatePendingID(t *testing.T) {
 	}
 }
 
+func TestConnAbandonedCallCleanup(t *testing.T) {
+	// The peer never replies, so only Wait giving up can remove the call.
+	stream := &writeErrorStream{closed: make(chan struct{})}
+	c := NewConn(context.Background(), stream, nil)
+	defer c.Close()
+
+	id := PickID(ID{Num: 42})
+	w, err := c.DispatchCall(context.Background(), "first", nil, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.Wait(ctx, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got error %v, want %v", err, context.Canceled)
+	}
+	c.mu.Lock()
+	count := len(c.pending)
+	c.mu.Unlock()
+	if count != 0 {
+		t.Errorf("got %d pending calls after Wait gave up, want 0", count)
+	}
+	if _, err := c.DispatchCall(context.Background(), "retry", nil, id); err != nil {
+		t.Errorf("retry with the abandoned call's ID: %v", err)
+	}
+}
+
 type writeErrorStream struct {
 	writeErr error
 	closed   chan struct{}
