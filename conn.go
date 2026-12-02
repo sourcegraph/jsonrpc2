@@ -330,20 +330,14 @@ func (c *Conn) send(_ context.Context, m *anyMessage, wait bool) (cc *call, err 
 		c.mu.Unlock()
 	}
 
-	// From here on, if we fail to send this, then we need to remove
-	// this from the pending map so we don't block on it or pile up
-	// pending entries for unsent messages.
-	defer func(cc *call) {
-		if err != nil {
-			if cc != nil {
-				c.mu.Lock()
-				delete(c.pending, id)
-				c.mu.Unlock()
-			}
-		}
-	}(cc)
-
 	if err := c.stream.WriteObject(m); err != nil {
+		// Remove the unsent call from the pending map so we don't block
+		// on it or pile up pending entries for unsent messages.
+		if cc != nil {
+			c.mu.Lock()
+			delete(c.pending, id)
+			c.mu.Unlock()
+		}
 		return nil, err
 	}
 	return cc, nil
