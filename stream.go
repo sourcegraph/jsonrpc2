@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/ioutil"
 	"strconv"
 	"strings"
 	"sync"
@@ -112,7 +113,7 @@ func (VarintObjectCodec) ReadObject(stream *bufio.Reader, v interface{}) error {
 	if err != nil {
 		return err
 	}
-	return json.NewDecoder(io.LimitReader(stream, int64(b))).Decode(v)
+	return readFramedObject(stream, int64(b), v)
 }
 
 // VSCodeObjectCodec reads/writes JSON-RPC 2.0 objects with
@@ -166,7 +167,21 @@ func (VSCodeObjectCodec) ReadObject(stream *bufio.Reader, v interface{}) error {
 	if contentLength == 0 {
 		return fmt.Errorf("jsonrpc2: no Content-Length header found")
 	}
-	return json.NewDecoder(io.LimitReader(stream, int64(contentLength))).Decode(v)
+	return readFramedObject(stream, int64(contentLength), v)
+}
+
+func readFramedObject(stream io.Reader, size int64, v interface{}) error {
+	frame := &io.LimitedReader{R: stream, N: size}
+	if err := json.NewDecoder(frame).Decode(v); err != nil {
+		return err
+	}
+	// Decode can stop at the closing brace before trailing whitespace arrives.
+	// Consume only the rest of this frame so the next read starts at its header.
+	if frame.N > 0 {
+		_, err := io.Copy(ioutil.Discard, frame)
+		return err
+	}
+	return nil
 }
 
 // PlainObjectCodec reads/writes plain JSON-RPC 2.0 objects without a header.
