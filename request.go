@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // Request represents a JSON-RPC request or
@@ -110,11 +111,16 @@ func (r *Request) UnmarshalJSON(data []byte) error {
 		r.ID = ID{Str: rawID, IsString: true}
 		r.Notif = false
 	case json.Number:
-		id, err := rawID.Int64()
+		id, err := strconv.ParseUint(rawID.String(), 10, 64)
 		if err != nil {
-			return fmt.Errorf("failed to unmarshal ID: %w", err)
+			// Negative IDs wrap around, because ID.Num is unsigned.
+			signedID, err := rawID.Int64()
+			if err != nil {
+				return fmt.Errorf("failed to unmarshal ID: %w", err)
+			}
+			id = uint64(signedID)
 		}
-		r.ID = ID{Num: uint64(id)}
+		r.ID = ID{Num: id}
 		r.Notif = false
 	default:
 		return fmt.Errorf("unexpected ID type: %T", rawID)
