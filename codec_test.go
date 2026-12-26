@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/sourcegraph/jsonrpc2"
 )
@@ -25,6 +28,38 @@ func TestVarintObjectCodec(t *testing.T) {
 	}
 	if want := want; v != want {
 		t.Errorf("got %v, want %v", v, want)
+	}
+}
+
+func TestFramedCodecsReadTrailingWhitespace(t *testing.T) {
+	for _, codec := range []jsonrpc2.ObjectCodec{jsonrpc2.VSCodeObjectCodec{}, jsonrpc2.VarintObjectCodec{}} {
+		t.Run(fmt.Sprintf("%T", codec), func(t *testing.T) {
+			var stream bytes.Buffer
+			for id := 1; id <= 2; id++ {
+				body := fmt.Sprintf("{\"jsonrpc\":\"2.0\",\"id\":%d}\n", id)
+				switch codec.(type) {
+				case jsonrpc2.VSCodeObjectCodec:
+					fmt.Fprintf(&stream, "Content-Length: %d\r\n\r\n", len(body))
+				case jsonrpc2.VarintObjectCodec:
+					var header [binary.MaxVarintLen64]byte
+					n := binary.PutUvarint(header[:], uint64(len(body)))
+					stream.Write(header[:n])
+				}
+				stream.WriteString(body)
+			}
+
+			// Make the trailing newline arrive after the decoder sees the closing brace.
+			r := bufio.NewReader(iotest.OneByteReader(&stream))
+			for want := 1; want <= 2; want++ {
+				var msg struct{ ID int }
+				if err := codec.ReadObject(r, &msg); err != nil {
+					t.Fatalf("message %d: %v", want, err)
+				}
+				if msg.ID != want {
+					t.Fatalf("got ID %d, want %d", msg.ID, want)
+				}
+			}
+		})
 	}
 }
 
