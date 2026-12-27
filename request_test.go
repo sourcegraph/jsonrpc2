@@ -3,6 +3,7 @@ package jsonrpc2_test
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"reflect"
 	"testing"
 
@@ -36,6 +37,10 @@ func TestRequest_MarshalUnmarshalJSON(t *testing.T) {
 		{
 			data: []byte(`{"id":123,"jsonrpc":"2.0","method":"m"}`),
 			want: jsonrpc2.Request{ID: jsonrpc2.ID{Num: 123}, Method: "m", Params: nil},
+		},
+		{
+			data: []byte(`{"id":18446744073709551615,"jsonrpc":"2.0","method":"m"}`),
+			want: jsonrpc2.Request{ID: jsonrpc2.ID{Num: math.MaxUint64}, Method: "m", Params: nil},
 		},
 		{
 			data: []byte(`{"id":123,"jsonrpc":"2.0","method":"m","sessionId":"session"}`),
