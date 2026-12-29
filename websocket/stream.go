@@ -3,6 +3,7 @@
 package websocket
 
 import (
+	"encoding/json"
 	"io"
 
 	ws "github.com/gorilla/websocket"
@@ -22,7 +23,13 @@ func NewObjectStream(conn *ws.Conn) ObjectStream {
 
 // WriteObject implements jsonrpc2.ObjectStream.
 func (t ObjectStream) WriteObject(obj interface{}) error {
-	return t.conn.WriteJSON(obj)
+	// Encode first. If WriteJSON fails to encode obj it still sends an empty
+	// message, and the peer closes the connection when it reads that.
+	data, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	return t.conn.WriteMessage(ws.TextMessage, data)
 }
 
 // ReadObject implements jsonrpc2.ObjectStream.
